@@ -1,22 +1,60 @@
+import os from 'os'
+import path from 'path'
 import { loadAmazonCookiesFile } from './utils.js'
-
-const __dirname = new URL('.', import.meta.url).pathname
 
 export const IS_BROWSER_VISIBLE = false
 
 /** Use local mock files instead of live scraping */
 export const USE_MOCKS = false
 
-/** Export live scraping HTML to mocks for future use */
-export const EXPORT_LIVE_SCRAPING_FOR_MOCKS = true
+/** Export live scraping HTML to mocks for future use (disabled by default to avoid persisting authenticated HTML/PII) */
+export const EXPORT_LIVE_SCRAPING_FOR_MOCKS = false
 
-export const COOKIES_FILE_PATH = `${__dirname}/../amazonCookies.json`
+/** Strict allowlist of official Amazon retail domains */
+export const ALLOWED_AMAZON_DOMAINS = new Set([
+  'amazon.com',
+  'amazon.co.uk',
+  'amazon.de',
+  'amazon.fr',
+  'amazon.es',
+  'amazon.it',
+  'amazon.ca',
+  'amazon.co.jp',
+  'amazon.com.au',
+  'amazon.in',
+  'amazon.nl',
+  'amazon.se',
+  'amazon.pl',
+  'amazon.com.br',
+  'amazon.com.mx',
+  'amazon.sg',
+  'amazon.ae',
+  'amazon.sa',
+  'amazon.com.be',
+  'amazon.com.tr',
+])
+
+/** Strict ASIN format (10 uppercase alphanumeric characters) */
+export const ASIN_REGEX = /^[A-Z0-9]{10}$/
+
+/** Normalize a cookie domain (strip leading dot and www.) and check if it is an allowed Amazon domain */
+export function normalizeAllowedAmazonDomain(rawDomain?: string): string | null {
+  if (!rawDomain || typeof rawDomain !== 'string') return null
+  let domain = rawDomain.trim().toLowerCase()
+  if (domain.startsWith('.')) domain = domain.substring(1)
+  if (domain.startsWith('www.')) domain = domain.substring(4)
+  return ALLOWED_AMAZON_DOMAINS.has(domain) ? domain : null
+}
+
 /**
- * Go to the Amazon website and log in to your account
- * Then export cookies as JSON using a browser extension like "Cookie-Editor"
- * and paste them in [amazonCookies.json](../amazonCookies.json)
- *
- * @see https://chromewebstore.google.com/detail/cookie-editor/hlkenndednhfkekhgcdicdfddnkalmdm?hl=fr
+ * Store cookies outside the repository by default (~/.config/mcp-server-amazon/amazonCookies.json)
+ * so workspace tools/agents cannot read live session tokens directly.
+ */
+export const COOKIES_FILE_PATH =
+  process.env.AMAZON_COOKIES_PATH || path.join(os.homedir(), '.config', 'mcp-server-amazon', 'amazonCookies.json')
+/**
+ * Run `node login_and_save_cookies.cjs` to log in manually and save cookies
+ * with restricted file permissions (0600) to COOKIES_FILE_PATH.
  */
 export const AMAZON_COOKIES: {
   domain: string
@@ -33,7 +71,7 @@ export const AMAZON_COOKIES: {
 }[] = loadAmazonCookiesFile()
 
 /**
- * Extract the Amazon domain from cookies
+ * Extract the Amazon domain from cookies using a strict allowlist.
  * Returns the domain without the leading dot (e.g., "amazon.com", "amazon.co.uk", "amazon.de")
  */
 export function getAmazonDomain(): string {
@@ -42,39 +80,14 @@ export function getAmazonDomain(): string {
     return 'amazon.com'
   }
 
-  // Find a cookie with domain starting with ".amazon."
-  const amazonCookie = AMAZON_COOKIES.find(cookie => 
-    cookie.domain && cookie.domain.startsWith('.amazon.')
-  )
-
-  if (amazonCookie) {
-    // Remove the leading dot from domain
-    const domain = amazonCookie.domain.startsWith('.') 
-      ? amazonCookie.domain.substring(1) 
-      : amazonCookie.domain
-    console.error(`[INFO] Detected Amazon domain from cookies: ${domain}`)
-    return domain
+  for (const cookie of AMAZON_COOKIES) {
+    const allowed = normalizeAllowedAmazonDomain(cookie.domain)
+    if (allowed) {
+      console.error(`[INFO] Detected Amazon domain from cookies: ${allowed}`)
+      return allowed
+    }
   }
 
-  // Fallback: try to find any cookie with "amazon" in the domain
-  const fallbackCookie = AMAZON_COOKIES.find(cookie => 
-    cookie.domain && cookie.domain.includes('amazon')
-  )
-
-  if (fallbackCookie) {
-    let domain = fallbackCookie.domain
-    // Remove leading dot if present
-    if (domain.startsWith('.')) {
-      domain = domain.substring(1)
-    }
-    // If it's a subdomain like "www.amazon.com", extract the main domain
-    if (domain.startsWith('www.')) {
-      domain = domain.substring(4)
-    }
-    console.error(`[INFO] Detected Amazon domain from cookies (fallback): ${domain}`)
-    return domain
-  }
-
-  console.error('[WARN] Could not detect Amazon domain from cookies, using default amazon.com')
+  console.error('[WARN] Could not detect an allowlisted Amazon domain from cookies, using default amazon.com')
   return 'amazon.com'
 }

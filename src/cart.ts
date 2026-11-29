@@ -1,6 +1,6 @@
 import * as cheerio from 'cheerio'
 import fs from 'fs'
-import { USE_MOCKS, EXPORT_LIVE_SCRAPING_FOR_MOCKS, getAmazonDomain } from './config.js'
+import { USE_MOCKS, EXPORT_LIVE_SCRAPING_FOR_MOCKS, ASIN_REGEX, getAmazonDomain } from './config.js'
 import { createBrowserAndPage, getTimestamp, throwIfNotLoggedIn } from './utils.js'
 
 const __dirname = new URL('.', import.meta.url).pathname
@@ -147,8 +147,8 @@ function extractCartPageData($: cheerio.CheerioAPI): CartContent {
 // ##################################
 
 export async function addToCart(asin: string): Promise<{ success: boolean; message: string }> {
-  if (!asin || asin.length !== 10) {
-    throw new Error('Invalid ASIN provided. ASIN should be a 10-character string.')
+  if (!asin || !ASIN_REGEX.test(asin)) {
+    throw new Error('Invalid ASIN provided. ASIN must be a 10-character uppercase alphanumeric string.')
   }
 
   const domain = getAmazonDomain()
@@ -308,8 +308,8 @@ export async function clearCart() {
 // ##################################
 
 export async function removeFromCart(asin: string): Promise<{ success: boolean; message: string; itemsRemoved: number }> {
-  if (!asin || asin.length !== 10) {
-    throw new Error('Invalid ASIN provided. ASIN should be a 10-character string.')
+  if (!asin || !ASIN_REGEX.test(asin)) {
+    throw new Error('Invalid ASIN provided. ASIN must be a 10-character uppercase alphanumeric string.')
   }
 
   const domain = getAmazonDomain()

@@ -73,10 +73,7 @@ function extractOrdersHistoryPageData($: cheerio.CheerioAPI, $card: cheerio.Chee
   const collectionMatch = status.match(/Collected on (.+)/)
   const collectionDate = collectionMatch ? collectionMatch[1] : null
 
-  // Extract delivery address
-  const deliveryName = $card.find('.a-popover-preload h5').text().trim()
-  const deliveryAddress = $card.find('.a-popover-preload .a-row').eq(1).text().trim().replace(/\s+/g, ' ')
-  const deliveryCountry = $card.find('.a-popover-preload .a-row').last().text().trim()
+  // Delivery name/address PII is intentionally not scraped or returned to the LLM context.
 
   // Extract items
   const items: {
@@ -123,11 +120,6 @@ function extractOrdersHistoryPageData($: cheerio.CheerioAPI, $card: cheerio.Chee
       orderNumber,
       orderDate,
       total,
-      deliveryAddress: {
-        name: deliveryName,
-        address: deliveryAddress,
-        country: deliveryCountry,
-      },
       status,
       collectionDate,
     },

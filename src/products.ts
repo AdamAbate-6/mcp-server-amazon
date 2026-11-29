@@ -1,7 +1,7 @@
 import * as cheerio from 'cheerio'
 import fs from 'fs'
 import puppeteer from 'puppeteer'
-import { USE_MOCKS, EXPORT_LIVE_SCRAPING_FOR_MOCKS, getAmazonDomain } from './config.js'
+import { USE_MOCKS, EXPORT_LIVE_SCRAPING_FOR_MOCKS, ASIN_REGEX, getAmazonDomain } from './config.js'
 import { createBrowserAndPage, getTimestamp, throwIfNotLoggedIn } from './utils.js'
 
 const __dirname = new URL('.', import.meta.url).pathname
@@ -32,8 +32,8 @@ interface ProductDetails {
 }
 
 export async function getProductDetails(asin: string): Promise<ProductDetails> {
-  if (!asin || asin.length !== 10) {
-    throw new Error('Invalid ASIN provided. ASIN should be a 10-character string.')
+  if (!asin || !ASIN_REGEX.test(asin)) {
+    throw new Error('Invalid ASIN provided. ASIN must be a 10-character uppercase alphanumeric string.')
   }
 
   let html: string

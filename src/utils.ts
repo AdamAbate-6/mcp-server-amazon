@@ -1,6 +1,14 @@
 import fs from 'fs'
 import puppeteer from 'puppeteer'
-import { COOKIES_FILE_PATH, AMAZON_COOKIES, IS_BROWSER_VISIBLE } from './config.js'
+import { COOKIES_FILE_PATH, AMAZON_COOKIES, IS_BROWSER_VISIBLE, normalizeAllowedAmazonDomain } from './config.js'
+
+const ALLOWED_IMAGE_HOSTS = new Set([
+  'm.media-amazon.com',
+  'images-na.ssl-images-amazon.com',
+  'images-eu.ssl-images-amazon.com',
+  'images-fe.ssl-images-amazon.com',
+  'images-amazon.com',
+])
 
 /** Get the current timestamp like "2024-06-06_15-30-45" */
 export function getTimestamp() {
@@ -15,28 +23,33 @@ export function loadAmazonCookiesFile() {
   if (fs.existsSync(COOKIES_FILE_PATH)) {
     try {
       const json = JSON.parse(fs.readFileSync(COOKIES_FILE_PATH, 'utf-8'))
+      if (!Array.isArray(json)) {
+        throw new Error('Cookies file must contain a JSON array.')
+      }
       console.error('[INFO] Loaded Amazon cookies from file')
-      return json.map((cookie: any) => ({
-        ...cookie,
-        // Ensure sameSite is set to a valid value
-        sameSite: cookie.sameSite || 'Lax',
-      }))
+      return json
+        .filter((cookie: any) => cookie && normalizeAllowedAmazonDomain(cookie.domain) !== null)
+        .map((cookie: any) => ({
+          ...cookie,
+          // Ensure sameSite is set to a valid value
+          sameSite: cookie.sameSite || 'Lax',
+        }))
     } catch (error: any) {
-      throw new Error(`Error reading or parsing amazonCookies.json: ${error.message}`)
+      throw new Error(`Error reading or parsing cookies file: ${error.message}`)
     }
   } else {
     throw new Error(
-      `No amazonCookies.json file found at ${COOKIES_FILE_PATH}. Please create it by logging into Amazon and exporting your cookies.`
+      `No amazonCookies.json file found at ${COOKIES_FILE_PATH}. Please run login_and_save_cookies.cjs to sign in and save cookies.`
     )
   }
 }
 
 export async function createBrowserAndPage(): Promise<{ browser: puppeteer.Browser; page: puppeteer.Page }> {
-  // Launch Puppeteer
+  // Launch Puppeteer with Chromium sandbox and Same-Origin Policy enabled
   const browser = await puppeteer.launch({
     headless: !IS_BROWSER_VISIBLE,
     devtools: false,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-web-security', '--disable-blink-features=AutomationControlled'],
+    args: ['--disable-blink-features=AutomationControlled'],
     ignoreDefaultArgs: ['--enable-automation'],
     defaultViewport: null,
   })
@@ -70,7 +83,11 @@ export async function createBrowserAndPage(): Promise<{ browser: puppeteer.Brows
 }
 
 export async function downloadImageAsBase64(url: string): Promise<string> {
-  const response = await fetch(url)
+  const parsed = new URL(url)
+  if (parsed.protocol !== 'https:' || !ALLOWED_IMAGE_HOSTS.has(parsed.hostname.toLowerCase())) {
+    throw new Error(`Refusing to fetch image from untrusted host: ${parsed.hostname}`)
+  }
+  const response = await fetch(parsed.toString())
   const arrayBuffer = await response.arrayBuffer()
   const buffer = Buffer.from(arrayBuffer)
   const b64 = buffer.toString('base64')
