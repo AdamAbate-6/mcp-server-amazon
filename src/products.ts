@@ -46,7 +46,7 @@ export async function getProductDetails(asin: string): Promise<ProductDetails> {
     const url = `https://www.${domain}/-/en/gp/product/${asin}`
     console.error(`[INFO][get-product-details] Fetching product details from ${url}`)
 
-    const { browser, page } = await createBrowserAndPage()
+    const { page, close } = await createBrowserAndPage()
 
     try {
       // Navigate to the product page
@@ -74,7 +74,7 @@ export async function getProductDetails(asin: string): Promise<ProductDetails> {
       // Get the HTML content after JavaScript execution
       html = await page.content()
     } finally {
-      await browser.close()
+      await close()
     }
   }
 
@@ -211,7 +211,7 @@ export async function searchProducts(searchTerm: string): Promise<ProductSearchR
     const url = `https://www.${domain}/s?k=${encodeURIComponent(searchTerm)}`
     console.error(`[INFO][search-products] Searching for products with term "${searchTerm}" from ${url}`)
 
-    const { browser, page } = await createBrowserAndPage()
+    const { page, close } = await createBrowserAndPage()
 
     try {
       // Navigate to the search page
@@ -242,7 +242,7 @@ export async function searchProducts(searchTerm: string): Promise<ProductSearchR
       // Get the HTML content after JavaScript execution
       html = await page.content()
     } finally {
-      await browser.close()
+      await close()
     }
   }
 

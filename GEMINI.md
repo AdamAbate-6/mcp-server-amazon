@@ -28,7 +28,7 @@ npm run clean
 
 - **MCP Server** (`src/index.ts`): Defines `McpServer`, `zod` parameter schemas (including strict `/^[A-Z0-9]{10}$/` ASIN validation), and exposes the 8 MCP tools over `StdioServerTransport`.
 - **Configuration** (`src/config.ts`): Manages `USE_MOCKS`, `EXPORT_LIVE_SCRAPING_FOR_MOCKS`, `IS_BROWSER_VISIBLE`, `ALLOWED_AMAZON_DOMAINS`, `ASIN_REGEX`, `COOKIES_FILE_PATH`, and `getAmazonDomain()`.
-- **Browser & File Utils** (`src/utils.ts`): Loads and domain-filters cookies (`loadAmazonCookiesFile`), launches Puppeteer (`createBrowserAndPage`), checks login state (`throwIfNotLoggedIn`), and restricts image fetching (`downloadImageAsBase64`).
+- **Browser & File Utils** (`src/utils.ts`): Loads and domain-filters cookies (`loadAmazonCookiesFile`), launches Puppeteer or connects to an external loopback Chrome via `PUPPETEER_BROWSER_URL` (`createBrowserAndPage`), checks login state (`throwIfNotLoggedIn`), and restricts image fetching (`downloadImageAsBase64`).
 - **Products** (`src/products.ts`): `searchProducts` and `getProductDetails`.
 - **Cart** (`src/cart.ts`): `getCartContent`, `addToCart`, `removeFromCart`, and `clearCart`.
 - **Orders** (`src/orders.ts`): `getOrdersHistory` (delivery name/address PII is intentionally omitted).
@@ -74,7 +74,7 @@ npm run clean
 3. **Implement**:
    - Place feature logic in the appropriate domain module (`src/products.ts`, `src/cart.ts`, or `src/orders.ts`) rather than `src/index.ts`.
    - Separate Puppeteer navigation/DOM interaction from Cheerio extraction functions.
-   - Use `createBrowserAndPage()` and always close `browser` in a `finally` block.
+   - Use `createBrowserAndPage()` and always call `close()` in a `finally` block (handles both launched and `PUPPETEER_BROWSER_URL` sessions).
    - Check authentication with `throwIfNotLoggedIn(page)`.
    - Support `USE_MOCKS` (reading from `mocks/`) where applicable.
    - Log errors to `stderr` with feature prefixes (e.g., `[ERROR][feature-name]`).
@@ -86,6 +86,12 @@ npm run clean
       ```bash
       rm -rf ~/.cache/puppeteer/chrome/*
       npx puppeteer browsers install chrome
+      ```
+      or if that fails:
+      ```bash
+      rm -rf ~/.cache/puppeteer/chrome/mac_arm-138.0.7204.168
+      unzip -q ~/.cache/puppeteer/chrome/138.0.7204.168-chrome-mac-arm64.zip -d ~/.cache/puppeteer/chrome/mac_arm-138.0.7204.168
+      rm ~/.cache/puppeteer/chrome/138.0.7204.168-chrome-mac-arm64.zip
       ```
       or export existing install
       ```bash

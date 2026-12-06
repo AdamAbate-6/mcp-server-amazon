@@ -21,7 +21,7 @@ export async function getOrdersHistory() {
     const url = `https://www.${domain}/-/en/gp/css/order-history`
     console.error(`[INFO][get-orders-history] Fetching orders history from ${url}`)
 
-    const { browser, page } = await createBrowserAndPage()
+    const { page, close } = await createBrowserAndPage()
 
     try {
       // Navigate to the page
@@ -53,7 +53,7 @@ export async function getOrdersHistory() {
       // Get the HTML content after JavaScript execution
       html = await page.content()
     } finally {
-      await browser.close()
+      await close()
     }
   }
 

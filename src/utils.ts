@@ -44,59 +44,99 @@ export function loadAmazonCookiesFile() {
   }
 }
 
-export async function createBrowserAndPage(): Promise<{ browser: puppeteer.Browser; page: puppeteer.Page }> {
-  // Launch Puppeteer with Chromium sandbox and Same-Origin Policy enabled
-  const browser = await puppeteer.launch({
-    headless: !IS_BROWSER_VISIBLE,
-    devtools: false,
-    args: ['--disable-blink-features=AutomationControlled'],
-    ignoreDefaultArgs: ['--enable-automation'],
-    defaultViewport: null,
-  })
+  const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
 
-  // Set cookies if available
-  if (AMAZON_COOKIES?.length > 0) {
-    await browser.setCookie(...AMAZON_COOKIES)
-    console.error('[INFO] Set Amazon cookies in the browser')
-  } else {
-    console.error('[WARN] No Amazon cookies found, proceeding without them')
+  export interface BrowserSession {
+    browser: puppeteer.Browser
+    page: puppeteer.Page
+    /** Closes the opened page and either disconnects (external browser) or closes the launched browser. */
+    close: () => Promise<void>
   }
 
-  const page = await browser.newPage()
+  function getValidatedBrowserUrl(): string | null {
+    const raw = process.env.PUPPETEER_BROWSER_URL?.trim()
+    if (!raw) return null
+    const parsed = new URL(raw)
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
+      throw new Error(`PUPPETEER_BROWSER_URL must point to a loopback address (localhost / 127.0.0.1 / [::1]), got: ${parsed.hostname}`)
+    }
+    return parsed.toString()
+  }
 
-  // Remove automation indicators
-  await page.evaluateOnNewDocument(() => {
-    Object.defineProperty(navigator, 'webdriver', {
-      get: () => undefined,
+  export async function createBrowserAndPage(): Promise<BrowserSession> {
+    const externalBrowserUrl = getValidatedBrowserUrl()
+    let browser: puppeteer.Browser
+
+    if (externalBrowserUrl) {
+      // Connect to an externally launched Chrome (e.g. outside an MCP client's OS sandbox)
+      browser = await puppeteer.connect({
+        browserURL: externalBrowserUrl,
+        defaultViewport: null,
+      })
+      console.error(`[INFO] Connected to external Chrome at ${externalBrowserUrl}`)
+    } else {
+      // Launch Puppeteer with Chromium sandbox and Same-Origin Policy enabled
+      browser = await puppeteer.launch({
+        headless: !IS_BROWSER_VISIBLE,
+        devtools: false,
+        args: ['--disable-blink-features=AutomationControlled'],
+        ignoreDefaultArgs: ['--enable-automation'],
+        defaultViewport: null,
+      })
+    }
+
+    // Set cookies if available
+    if (AMAZON_COOKIES?.length > 0) {
+      await browser.setCookie(...AMAZON_COOKIES)
+      console.error('[INFO] Set Amazon cookies in the browser')
+    } else {
+      console.error('[WARN] No Amazon cookies found, proceeding without them')
+    }
+
+    const page = await browser.newPage()
+
+    // Remove automation indicators
+    await page.evaluateOnNewDocument(() => {
+      Object.defineProperty(navigator, 'webdriver', {
+        get: () => undefined,
+      })
     })
-  })
 
-  // Set user agent to match real browser
-  await page.setUserAgent(
-    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36'
-  )
+    // Set user agent to match real browser
+    await page.setUserAgent(
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36'
+    )
 
-  // Set viewport
-  await page.setViewport({ width: 1366, height: 768 })
+    // Set viewport
+    await page.setViewport({ width: 1366, height: 768 })
 
-  return { browser, page }
-}
+    const close = async () => {
+      if (externalBrowserUrl) {
+        await page.close().catch(() => { })
+        await browser.disconnect()
+      } else {
+        await browser.close()
+      }
+    }
 
-export async function downloadImageAsBase64(url: string): Promise<string> {
-  const parsed = new URL(url)
-  if (parsed.protocol !== 'https:' || !ALLOWED_IMAGE_HOSTS.has(parsed.hostname.toLowerCase())) {
-    throw new Error(`Refusing to fetch image from untrusted host: ${parsed.hostname}`)
+    return { browser, page, close }
   }
-  const response = await fetch(parsed.toString())
-  const arrayBuffer = await response.arrayBuffer()
-  const buffer = Buffer.from(arrayBuffer)
-  const b64 = buffer.toString('base64')
-  return `${b64}`
-}
 
-export async function throwIfNotLoggedIn(page: puppeteer.Page): Promise<void> {
-  const isLoginPage = (await page.$('#ap_email')) !== null || (await page.$('#signInSubmit')) !== null
-  if (isLoginPage) {
-    throw new Error('You need to be logged in to access this feature. Please log in to Amazon first and then try again.')
+  export async function downloadImageAsBase64(url: string): Promise<string> {
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'https:' || !ALLOWED_IMAGE_HOSTS.has(parsed.hostname.toLowerCase())) {
+      throw new Error(`Refusing to fetch image from untrusted host: ${parsed.hostname}`)
+    }
+    const response = await fetch(parsed.toString())
+    const arrayBuffer = await response.arrayBuffer()
+    const buffer = Buffer.from(arrayBuffer)
+    const b64 = buffer.toString('base64')
+    return `${b64}`
   }
-}
+
+  export async function throwIfNotLoggedIn(page: puppeteer.Page): Promise<void> {
+    const isLoginPage = (await page.$('#ap_email')) !== null || (await page.$('#signInSubmit')) !== null
+    if (isLoginPage) {
+      throw new Error('You need to be logged in to access this feature. Please log in to Amazon first and then try again.')
+    }
+  }
