@@ -1,37 +1,55 @@
 #!/usr/bin/env node
 // One-shot login helper for the Amazon MCP server.
-// Launches Puppeteer (visible), auto-fills email + password from
-// AMAZON_EMAIL / AMAZON_PASSWORD env vars, then polls the page until it
-// detects a logged-in state (URL leaves /ap/signin AND an account greeting
-// element appears). Saves the resulting cookies to amazonCookies.json.
+// Launches Puppeteer (visible) so you can sign in manually without passing
+// passwords via environment variables or shell history, then polls until it
+// detects a logged-in state and saves cookies with 0600 permissions to
+// ~/.config/mcp-server-amazon/amazonCookies.json (or AMAZON_COOKIES_PATH).
 //
 // Domain is controlled by the AMAZON_DOMAIN env var (default: amazon.com).
 // Examples: AMAZON_DOMAIN=amazon.de  AMAZON_DOMAIN=amazon.co.uk
-// The MCP itself auto-detects the marketplace domain from whichever cookies
-// it finds in amazonCookies.json (see build/config.js → getAmazonDomain).
-//
-// If extra steps (CAPTCHA, OTP, device-approval) appear, the user finishes
-// them in the visible window — the script keeps polling.
 
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const puppeteer = require("puppeteer");
 
-const EMAIL = process.env.AMAZON_EMAIL;
-const PASSWORD = process.env.AMAZON_PASSWORD;
-const DOMAIN = process.env.AMAZON_DOMAIN || "amazon.com";
-const COOKIE_FILE = path.join(__dirname, "amazonCookies.json");
-const POLL_INTERVAL_MS = 2000;
-const DEADLINE_MS = 15 * 60 * 1000;
+const ALLOWED_AMAZON_DOMAINS = new Set([
+  "amazon.com",
+  "amazon.co.uk",
+  "amazon.de",
+  "amazon.fr",
+  "amazon.es",
+  "amazon.it",
+  "amazon.ca",
+  "amazon.co.jp",
+  "amazon.com.au",
+  "amazon.in",
+  "amazon.nl",
+  "amazon.se",
+  "amazon.pl",
+  "amazon.com.br",
+  "amazon.com.mx",
+  "amazon.sg",
+  "amazon.ae",
+  "amazon.sa",
+  "amazon.com.be",
+  "amazon.com.tr",
+]);
 
-if (!EMAIL || !PASSWORD) {
-  console.error("Set AMAZON_EMAIL and AMAZON_PASSWORD env vars.");
-  console.error("Optionally set AMAZON_DOMAIN (default: amazon.com). E.g. AMAZON_DOMAIN=amazon.de");
+const DOMAIN = (process.env.AMAZON_DOMAIN || "amazon.com").trim().toLowerCase();
+if (!ALLOWED_AMAZON_DOMAINS.has(DOMAIN)) {
+  console.error(`Invalid AMAZON_DOMAIN "${DOMAIN}". Must be an official Amazon domain (e.g., amazon.com, amazon.de, amazon.co.uk).`);
   process.exit(1);
 }
 
-// Escape the domain for use in a RegExp (".com" → "\\.com").
-const DOMAIN_RE = new RegExp(DOMAIN.replace(/\./g, "\\.") + "$");
+const COOKIE_FILE =
+  process.env.AMAZON_COOKIES_PATH ||
+  path.join(os.homedir(), ".config", "mcp-server-amazon", "amazonCookies.json");
+const POLL_INTERVAL_MS = 2000;
+const DEADLINE_MS = 15 * 60 * 1000;
+
+// Anchor domain match to exact domain or subdomain boundary ("(^|\\.)amazon\\.com$").
+const DOMAIN_RE = new RegExp("(^|\\.)" + DOMAIN.replace(/\./g, "\\.") + "$");
 const SIGNIN_URL =
   `https://www.${DOMAIN}/ap/signin?_encoding=UTF8` +
   `&openid.return_to=https%3A%2F%2Fwww.${DOMAIN}%2F` +
@@ -81,7 +99,6 @@ async function isLoggedIn(page) {
     headless: false,
     defaultViewport: null,
     args: [
-      "--no-sandbox",
       "--disable-blink-features=AutomationControlled",
       "--window-size=1280,900",
     ],
@@ -97,39 +114,13 @@ async function isLoggedIn(page) {
   console.error(`[login] navigating to ${DOMAIN} sign-in…`);
   await page.goto(SIGNIN_URL, { waitUntil: "domcontentloaded" });
 
-  try {
-    await page.waitForSelector("#ap_email, #ap_email_login", { timeout: 15000 });
-    const emailSel = (await page.$("#ap_email")) ? "#ap_email" : "#ap_email_login";
-    await page.click(emailSel, { clickCount: 3 });
-    await page.type(emailSel, EMAIL, { delay: 30 });
-    const continueBtn = await page.$("#continue, #continue-announce");
-    if (continueBtn) {
-      await Promise.all([
-        page.waitForNavigation({ waitUntil: "domcontentloaded" }).catch(() => {}),
-        continueBtn.click(),
-      ]);
-    }
-    await page.waitForSelector("#ap_password", { timeout: 10000 });
-    await page.type("#ap_password", PASSWORD, { delay: 30 });
-    const keep = await page.$("input[name='rememberMe']");
-    if (keep) await keep.click().catch(() => {});
-    const signInBtn = await page.$("#signInSubmit");
-    if (signInBtn) {
-      await Promise.all([
-        page.waitForNavigation({ waitUntil: "domcontentloaded" }).catch(() => {}),
-        signInBtn.click(),
-      ]);
-    }
-  } catch (e) {
-    console.error("[login] auto-fill stopped early (CAPTCHA / OTP / unfamiliar layout). Finish manually in the open window.");
-  }
-
   console.error("");
   console.error("============================================================");
-  console.error("  If Amazon shows a CAPTCHA / OTP / 'verify this device' /");
-  console.error("  'Keep me signed in?' page, finish it in the open window.");
+  console.error("  Sign in manually in the open browser window (including");
+  console.error("  any CAPTCHA / OTP / device verification).");
   console.error("  The script auto-detects the logged-in homepage and saves");
-  console.error("  cookies. Do not close the browser yourself.");
+  console.error(`  cookies to ${COOKIE_FILE} (mode 0600).`);
+  console.error("  Do not close the browser yourself.");
   console.error("============================================================");
   console.error("");
 
@@ -157,8 +148,11 @@ async function isLoggedIn(page) {
     cookies.filter((c) => DOMAIN_RE.test(c.domain.replace(/^\./, "")))
   );
 
-  fs.writeFileSync(COOKIE_FILE, JSON.stringify(formatted, null, 2));
-  console.error(`[login] wrote ${formatted.length} ${DOMAIN} cookies to ${COOKIE_FILE}`);
+  const cookieDir = path.dirname(COOKIE_FILE);
+  fs.mkdirSync(cookieDir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(COOKIE_FILE, JSON.stringify(formatted, null, 2), { mode: 0o600 });
+  fs.chmodSync(COOKIE_FILE, 0o600);
+  console.error(`[login] wrote ${formatted.length} ${DOMAIN} cookies to ${COOKIE_FILE} (mode 0600)`);
 
   await browser.close().catch(() => {});
 })().catch((e) => {

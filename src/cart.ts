@@ -1,6 +1,6 @@
 import * as cheerio from 'cheerio'
 import fs from 'fs'
-import { USE_MOCKS, EXPORT_LIVE_SCRAPING_FOR_MOCKS, getAmazonDomain } from './config.js'
+import { USE_MOCKS, EXPORT_LIVE_SCRAPING_FOR_MOCKS, ASIN_REGEX, getAmazonDomain } from './config.js'
 import { createBrowserAndPage, getTimestamp, throwIfNotLoggedIn } from './utils.js'
 
 const __dirname = new URL('.', import.meta.url).pathname
@@ -42,7 +42,7 @@ export async function getCartContent(): Promise<CartContent> {
     const url = `https://www.${domain}/-/en/gp/cart/view.html?ref_=nav_cart`
     console.error(`[INFO][get-cart-content] Fetching cart content from ${url}`)
 
-    const { browser, page } = await createBrowserAndPage()
+    const { page, close } = await createBrowserAndPage()
 
     try {
       // Navigate to the cart page
@@ -70,7 +70,7 @@ export async function getCartContent(): Promise<CartContent> {
       // Get the HTML content after JavaScript execution
       html = await page.content()
     } finally {
-      await browser.close()
+      await close()
     }
   }
 
@@ -147,15 +147,15 @@ function extractCartPageData($: cheerio.CheerioAPI): CartContent {
 // ##################################
 
 export async function addToCart(asin: string): Promise<{ success: boolean; message: string }> {
-  if (!asin || asin.length !== 10) {
-    throw new Error('Invalid ASIN provided. ASIN should be a 10-character string.')
+  if (!asin || !ASIN_REGEX.test(asin)) {
+    throw new Error('Invalid ASIN provided. ASIN must be a 10-character uppercase alphanumeric string.')
   }
 
   const domain = getAmazonDomain()
   const url = `https://www.${domain}/-/en/gp/product/${asin}`
   console.error(`[INFO][add-to-cart] Adding product ${asin} to cart from ${url}`)
 
-  const { browser, page } = await createBrowserAndPage()
+  const { page, close } = await createBrowserAndPage()
 
   try {
     // Navigate to the product page
@@ -221,7 +221,7 @@ export async function addToCart(asin: string): Promise<{ success: boolean; messa
       throw new Error(`Could not verify that the product was added to cart: ${error}`)
     }
   } finally {
-    await browser.close()
+    await close()
   }
 }
 
@@ -234,7 +234,7 @@ export async function clearCart() {
   const url = `https://www.${domain}/-/en/gp/cart/view.html`
   console.error(`[INFO][clear-cart] Clearing cart at ${url}`)
 
-  const { browser, page } = await createBrowserAndPage()
+  const { page, close } = await createBrowserAndPage()
 
   try {
     // Navigate to the cart page
@@ -299,7 +299,7 @@ export async function clearCart() {
     console.error('[ERROR][clear-cart] Error clearing cart:', error)
     throw new Error(`Failed to clear cart: ${error.message}`)
   } finally {
-    await browser.close()
+    await close()
   }
 }
 
@@ -308,15 +308,15 @@ export async function clearCart() {
 // ##################################
 
 export async function removeFromCart(asin: string): Promise<{ success: boolean; message: string; itemsRemoved: number }> {
-  if (!asin || asin.length !== 10) {
-    throw new Error('Invalid ASIN provided. ASIN should be a 10-character string.')
+  if (!asin || !ASIN_REGEX.test(asin)) {
+    throw new Error('Invalid ASIN provided. ASIN must be a 10-character uppercase alphanumeric string.')
   }
 
   const domain = getAmazonDomain()
   const url = `https://www.${domain}/-/en/gp/cart/view.html`
   console.error(`[INFO][remove-from-cart] Removing product ${asin} from cart at ${url}`)
 
-  const { browser, page } = await createBrowserAndPage()
+  const { page, close } = await createBrowserAndPage()
 
   try {
     // Navigate to the cart page
@@ -377,6 +377,6 @@ export async function removeFromCart(asin: string): Promise<{ success: boolean; 
     console.error('[ERROR][remove-from-cart] Error removing item:', error)
     throw new Error(`Failed to remove item from cart: ${error.message}`)
   } finally {
-    await browser.close()
+    await close()
   }
 }

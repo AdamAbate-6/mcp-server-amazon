@@ -4,6 +4,11 @@ import { z } from 'zod'
 import { getOrdersHistory } from './orders.js'
 import { getCartContent, addToCart, clearCart, removeFromCart } from './cart.js'
 import { getProductDetails, searchProducts } from './products.js'
+import { ASIN_REGEX } from './config.js'
+
+const asinSchema = z
+  .string()
+  .regex(ASIN_REGEX, { message: 'ASIN must be a 10-character uppercase alphanumeric string (A-Z, 0-9).' })
 
 // Create server instance
 const server = new McpServer({
@@ -94,10 +99,9 @@ server.tool(
   'add-to-cart',
   'Add a product to the Amazon cart using ASIN - You should always ask for confirmation to the user before running this tool',
   {
-    asin: z
-      .string()
-      .length(10, { message: 'ASIN must be a 10-character string.' })
-      .describe('The ASIN (Amazon Standard Identification Number) of the product to add to cart. Must be a 10-character string.'),
+    asin: asinSchema.describe(
+      'The ASIN (Amazon Standard Identification Number) of the product to add to cart. Must be a 10-character uppercase alphanumeric string.'
+    ),
   },
   async ({ asin }) => {
     let result: Awaited<ReturnType<typeof addToCart>>
@@ -132,10 +136,9 @@ server.tool(
     'Use this instead of clear-cart when you only want to drop or swap specific products. ' +
     'You should always ask for confirmation to the user before running this tool',
   {
-    asin: z
-      .string()
-      .length(10, { message: 'ASIN must be a 10-character string.' })
-      .describe('The ASIN (Amazon Standard Identification Number) of the product to remove from the cart. Must be a 10-character string.'),
+    asin: asinSchema.describe(
+      'The ASIN (Amazon Standard Identification Number) of the product to remove from the cart. Must be a 10-character uppercase alphanumeric string.'
+    ),
   },
   async ({ asin }) => {
     let result: Awaited<ReturnType<typeof removeFromCart>>
@@ -164,7 +167,11 @@ server.tool(
   }
 )
 
-server.tool('clear-cart', 'Clear all items from the Amazon cart', {}, async ({}) => {
+server.tool(
+  'clear-cart',
+  'Clear all items from the Amazon cart - You should always ask for confirmation to the user before running this tool',
+  {},
+  async ({}) => {
   let result: Awaited<ReturnType<typeof clearCart>>
   try {
     result = await clearCart()
@@ -194,10 +201,9 @@ server.tool(
   'get-product-details',
   'Get detailed information about a product using its ASIN - Always provide the product link when you mention a product in the response',
   {
-    asin: z
-      .string()
-      .length(10, { message: 'ASIN must be a 10-character string.' })
-      .describe('The ASIN (Amazon Standard Identification Number) of the product to get details for. Must be a 10-character string.'),
+    asin: asinSchema.describe(
+      'The ASIN (Amazon Standard Identification Number) of the product to get details for. Must be a 10-character uppercase alphanumeric string.'
+    ),
   },
   async ({ asin }) => {
     let result: Awaited<ReturnType<typeof getProductDetails>>

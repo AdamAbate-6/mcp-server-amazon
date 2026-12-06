@@ -6,7 +6,7 @@
   "main": "./build/index.js",
   "type": "module",
   "scripts": {
-    "build": "tsc && chmod -R 755 ./build",
+    "build": "tsc && chmod 755 ./build/index.js",
     "clean": "rm mocks/*_202*"
   },
   "files": [
@@ -21,5 +21,8 @@
   "devDependencies": {
     "@types/node": "^22.10.0",
     "typescript": "^5.7.2"
+  },
+  "allowScripts": {
+    "puppeteer@24.15.0": true
   }
 }
