@@ -24,8 +24,8 @@ export async function getOrdersHistory() {
     const { page, close } = await createBrowserAndPage()
 
     try {
-      // Navigate to the page
-      await page.goto(url, { waitUntil: 'networkidle2', timeout: 30000 })
+      // Navigate to the page (use domcontentloaded since Amazon keeps background telemetry requests open)
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 })
 
       // Handle login if needed
       await throwIfNotLoggedIn(page)

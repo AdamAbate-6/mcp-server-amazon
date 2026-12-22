@@ -56,13 +56,13 @@ npm run clean
 
 ## MCP Tools Exposed
 
-1. `search-products`: Search Amazon catalog (`searchTerm`)
-2. `get-product-details`: Get detailed product information (`asin`)
+1. `search-products`: Search Amazon catalog (`searchTerm`, optional `department` name/alias—automatically scopes Amazon Fresh and Weis Markets via `fpw=alm&almBrandId=...`—optional numeric `departmentNodeId`); returns `storefront`, `activeDepartment`, `availableDepartments`, and `products`
+2. `get-product-details`: Get detailed product information (`asin`, optional `storefront`: `"default"` | `"amazon-fresh"` | `"weis"`), including `department` and `breadcrumbs`
 3. `get-orders-history`: View past orders (without delivery address PII)
-4. `get-cart-content`: View current cart
-5. `add-to-cart`: Add item to cart by ASIN (requires user confirmation)
-6. `remove-from-cart`: Remove a single item from the cart by ASIN (requires user confirmation)
-7. `clear-cart`: Remove all items from cart (requires user confirmation)
+4. `get-cart-content`: View current cart (optional `storefront`: `"default"` | `"amazon-fresh"` | `"weis"`)
+5. `add-to-cart`: Add item to cart by ASIN (optional `storefront`: `"default"` | `"amazon-fresh"` | `"weis"`; requires user confirmation)
+6. `remove-from-cart`: Remove a single item from the cart by ASIN (optional `storefront`: `"default"` | `"amazon-fresh"` | `"weis"`; requires user confirmation)
+7. `clear-cart`: Remove all items from cart (optional `storefront`: `"default"` | `"amazon-fresh"` | `"weis"`; requires user confirmation)
 8. `perform-purchase`: Mock-only purchase confirmation stub (does not perform real checkout)
 
 ## Development Guidelines

@@ -4,9 +4,9 @@ This server allows you to interact with Amazon's services using the MCP (Model C
 
 ## Features
 
-- **Product search**: Search for products on Amazon
-- **Product details**: Retrieve detailed information about a specific product on Amazon
-- **Cart management**: Add items or clear your Amazon cart
+- **Product search**: Search for products on Amazon, optionally filtered by department (including Amazon Fresh and Weis Markets ALM storefront scoping) or browse node ID, with `storefront`, `activeDepartment`, and `availableDepartments` returned
+- **Product details**: Retrieve detailed information about a specific product on Amazon (standard, Amazon Fresh, or Weis Markets storefront), including its department and category breadcrumbs
+- **Cart management**: View, add, remove, or clear items in your standard Amazon cart, Amazon Fresh cart, or Weis Markets cart (`storefront: "default" | "amazon-fresh" | "weis"`)
 - **Ordering**: Place orders (fake for demonstration purposes)
 - **Orders history**: Retrieve your recent Amazon orders details
 
