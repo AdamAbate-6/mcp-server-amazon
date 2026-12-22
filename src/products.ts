@@ -1,7 +1,18 @@
 import * as cheerio from 'cheerio'
 import fs from 'fs'
 import puppeteer from 'puppeteer'
-import { USE_MOCKS, EXPORT_LIVE_SCRAPING_FOR_MOCKS, ASIN_REGEX, getAmazonDomain } from './config.js'
+import {
+  USE_MOCKS,
+  EXPORT_LIVE_SCRAPING_FOR_MOCKS,
+  ASIN_REGEX,
+  ALM_STOREFRONTS,
+  AmazonStorefront,
+  buildProductUrl,
+  detectStorefrontFromUrl,
+  getAlmStorefrontConfig,
+  getAmazonDomain,
+  normalizeStorefront,
+} from './config.js'
 import { createBrowserAndPage, getTimestamp, throwIfNotLoggedIn } from './utils.js'
 
 const __dirname = new URL('.', import.meta.url).pathname
@@ -13,9 +24,14 @@ const __dirname = new URL('.', import.meta.url).pathname
 interface ProductDetails {
   data: {
     asin: string
+    storefront: AmazonStorefront
     title: string
     price: string
+    inStock: boolean
+    availability?: string
     canUseSubscribeAndSave: boolean
+    department?: string
+    breadcrumbs?: string[]
     description: {
       overview?: string
       features?: string
@@ -31,10 +47,11 @@ interface ProductDetails {
   mainImageBase64?: string
 }
 
-export async function getProductDetails(asin: string): Promise<ProductDetails> {
+export async function getProductDetails(asin: string, storefront?: AmazonStorefront): Promise<ProductDetails> {
   if (!asin || !ASIN_REGEX.test(asin)) {
     throw new Error('Invalid ASIN provided. ASIN must be a 10-character uppercase alphanumeric string.')
   }
+  const resolvedStorefront = normalizeStorefront(storefront)
 
   let html: string
   if (USE_MOCKS) {
@@ -43,14 +60,14 @@ export async function getProductDetails(asin: string): Promise<ProductDetails> {
     html = fs.readFileSync(mockPath, 'utf-8')
   } else {
     const domain = getAmazonDomain()
-    const url = `https://www.${domain}/-/en/gp/product/${asin}`
+    const url = buildProductUrl(domain, asin, resolvedStorefront)
     console.error(`[INFO][get-product-details] Fetching product details from ${url}`)
 
     const { page, close } = await createBrowserAndPage()
 
     try {
-      // Navigate to the product page
-      await page.goto(url, { waitUntil: 'networkidle2', timeout: 30000 })
+      // Navigate to the product page (use domcontentloaded since Amazon keeps background telemetry requests open)
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 })
 
       // Handle login if needed
       await throwIfNotLoggedIn(page)
@@ -79,10 +96,14 @@ export async function getProductDetails(asin: string): Promise<ProductDetails> {
   }
 
   const $ = cheerio.load(html)
-  return extractProductDetailsPageData($, asin)
+  return extractProductDetailsPageData($, asin, resolvedStorefront)
 }
 
-async function extractProductDetailsPageData($: cheerio.CheerioAPI, asin: string): Promise<ProductDetails> {
+async function extractProductDetailsPageData(
+  $: cheerio.CheerioAPI,
+  asin: string,
+  storefront: AmazonStorefront = 'default'
+): Promise<ProductDetails> {
   // Extract product title
   const title = $('span#productTitle').text().trim()
 
@@ -99,6 +120,17 @@ async function extractProductDetailsPageData($: cheerio.CheerioAPI, asin: string
     // Use regular price
     price = $('.priceToPay').text().trim()
   }
+
+  // Extract availability / stock status
+  const availability =
+    $('#availability').text().trim().replace(/\s+/g, ' ') ||
+    $('#outOfStock').text().trim().replace(/\s+/g, ' ') ||
+    undefined
+  const hasOutOfStockSignal =
+    $('#outOfStock').length > 0 || (availability ? OUT_OF_STOCK_REGEX.test(availability) : false)
+  const hasAddToCartButton =
+    $('#add-to-cart-button, #freshAddToCartButton, #alm-add-to-cart-button').length > 0
+  const inStock = !hasOutOfStockSignal && (/\b(in stock|only \d+ left in stock)\b/i.test(availability || '') || hasAddToCartButton)
 
   // Extract description sections
   const description: ProductDetails['data']['description'] = {}
@@ -129,6 +161,13 @@ async function extractProductDetailsPageData($: cheerio.CheerioAPI, asin: string
       .replace(/,/g, '')
       .trim()
 
+  // Extract category breadcrumbs and top-level department
+  const breadcrumbs = $('#wayfinding-breadcrumbs_feature_div ul li a.a-link-normal')
+    .map((_i, el) => $(el).text().trim())
+    .get()
+    .filter(Boolean)
+  const department = breadcrumbs.length > 0 ? breadcrumbs[0] : undefined
+
   // Extract main product image
   const mainImageUrl = $('#main-image-container img.a-dynamic-image').attr('src')
   // Download the image and convert to base64
@@ -152,15 +191,20 @@ async function extractProductDetailsPageData($: cheerio.CheerioAPI, asin: string
   }
 
   console.error(
-    `[INFO][get-product-details] Extracted product: ASIN: ${asin}, ${title}, Price: ${price}, Can use subscribe and save: ${canUseSubscribeAndSave}, Reviews: ${reviews.averageRating} (${reviews.reviewsCount} reviews), Main image URL: ${mainImageUrl}`
+    `[INFO][get-product-details] Extracted product: ASIN: ${asin}, ${title}, Department: ${department || 'N/A'}, Price: ${price}, Can use subscribe and save: ${canUseSubscribeAndSave}, Reviews: ${reviews.averageRating} (${reviews.reviewsCount} reviews), Main image URL: ${mainImageUrl}`
   )
 
   return {
     data: {
       asin,
+      storefront,
       title,
       price,
+      inStock,
+      availability,
       canUseSubscribeAndSave,
+      department,
+      breadcrumbs: breadcrumbs.length > 0 ? breadcrumbs : undefined,
       description,
       reviews,
       mainImageUrl,
@@ -175,11 +219,14 @@ async function extractProductDetailsPageData($: cheerio.CheerioAPI, asin: string
 
 interface ProductSearchResult {
   asin: string
+  storefront: AmazonStorefront
   title: string
   isSponsored: boolean
   brand?: string
   price?: string
   pricePerUnit?: string
+  inStock: boolean
+  availability?: string
   description?: {
     overview?: string
     features?: string
@@ -196,10 +243,145 @@ interface ProductSearchResult {
   productUrl?: string
 }
 
-export async function searchProducts(searchTerm: string): Promise<ProductSearchResult[]> {
+export interface DepartmentRefinement {
+  name: string
+  nodeId?: string
+}
+
+export interface SearchProductsOptions {
+  /** Amazon search alias (e.g. "electronics", "stripbooks") or friendly department name (e.g. "Books", "Home & Kitchen") */
+  department?: string
+  /** Numeric Amazon browse node ID (e.g. "172282") from availableDepartments, applied via rh=n:<nodeId> */
+  departmentNodeId?: string
+}
+
+export interface ProductSearchResponse {
+  storefront: AmazonStorefront
+  activeDepartment?: string
+  availableDepartments: DepartmentRefinement[]
+  products: ProductSearchResult[]
+}
+
+const DEPARTMENT_ALIAS_REGEX = /^[a-z0-9-]+$/i
+const DEPARTMENT_NODE_ID_REGEX = /^\d{1,20}$/
+const OUT_OF_STOCK_REGEX =
+  /\b(currently unavailable|temporarily out of stock|out of stock|unavailable for delivery|not available in your area)\b/i
+const LOW_STOCK_REGEX = /\bonly \d+ left in stock(?:\s*-\s*order soon\.?)?/i
+
+/** Maps common human-readable department names (lowercased) to Amazon search-alias (`i=`) values */
+const DEPARTMENT_ALIAS_MAP: Record<string, string> = {
+  all: 'aps',
+  'all departments': 'aps',
+  'amazon fresh': 'amazonfresh',
+  appliances: 'appliances',
+  'arts, crafts & sewing': 'arts-crafts',
+  'arts and crafts': 'arts-crafts',
+  automotive: 'automotive',
+  baby: 'baby-products',
+  'baby products': 'baby-products',
+  beauty: 'beauty',
+  'beauty & personal care': 'beauty',
+  books: 'stripbooks',
+  'cell phones & accessories': 'mobile',
+  clothing: 'fashion',
+  computers: 'computers',
+  electronics: 'electronics',
+  fashion: 'fashion',
+  fresh: 'amazonfresh',
+  'garden & outdoor': 'lawngarden',
+  grocery: 'grocery',
+  'grocery & gourmet food': 'grocery',
+  'health & household': 'hpc',
+  'health & personal care': 'hpc',
+  'home & kitchen': 'kitchen',
+  'industrial & scientific': 'industrial',
+  kitchen: 'kitchen',
+  'movies & tv': 'movies-tv',
+  music: 'popular',
+  'office products': 'office-products',
+  'patio, lawn & garden': 'lawngarden',
+  'pet supplies': 'pets',
+  pets: 'pets',
+  software: 'software',
+  'sports & outdoors': 'sporting',
+  'tools & home improvement': 'tools',
+  tools: 'tools',
+  'toys & games': 'toys-and-games',
+  toys: 'toys-and-games',
+  'video games': 'videogames',
+  weis: 'weis',
+  'weis markets': 'weis',
+  'weis-markets': 'weis',
+}
+
+/** Resolve a friendly department name or raw Amazon search alias (`i=`) and validate its format. */
+export function resolveDepartmentAlias(department: string): string {
+  const normalized = department.trim().toLowerCase()
+  if (!normalized) {
+    throw new Error('Department cannot be empty.')
+  }
+  const mapped = DEPARTMENT_ALIAS_MAP[normalized]
+  if (mapped) {
+    return mapped
+  }
+  if (!DEPARTMENT_ALIAS_REGEX.test(normalized)) {
+    throw new Error(
+      `Invalid department "${department}". Use a common department name (e.g. "Books", "Electronics", "Home & Kitchen") or an Amazon search alias (alphanumeric and hyphens only, e.g. "stripbooks", "toys-and-games").`
+    )
+  }
+  return normalized
+}
+
+/** Validate a numeric Amazon browse node ID used with `rh=n:<nodeId>`. */
+export function validateDepartmentNodeId(nodeId: string): string {
+  const trimmed = nodeId.trim()
+  if (!DEPARTMENT_NODE_ID_REGEX.test(trimmed)) {
+    throw new Error(`Invalid departmentNodeId "${nodeId}". Must be a numeric Amazon browse node ID (e.g. "172282").`)
+  }
+  return trimmed
+}
+
+/** Determine which Amazon storefront a search targets based on the department option. */
+export function resolveSearchStorefront(options: SearchProductsOptions = {}): AmazonStorefront {
+  if (options.department) {
+    const alias = resolveDepartmentAlias(options.department)
+    for (const [storefront, cfg] of Object.entries(ALM_STOREFRONTS)) {
+      if (cfg.searchAlias === alias) {
+        return storefront as AmazonStorefront
+      }
+    }
+  }
+  return 'default'
+}
+
+/** Build a validated Amazon search URL with optional department alias (`i`), ALM storefront params, and browse node (`rh=n:`). */
+export function buildSearchUrl(domain: string, searchTerm: string, options: SearchProductsOptions = {}): string {
+  const params = new URLSearchParams()
+  params.set('k', searchTerm)
+  if (options.department) {
+    const alias = resolveDepartmentAlias(options.department)
+    params.set('i', alias)
+    // Lock ALM storefront searches (e.g., Amazon Fresh, Weis Markets) via fpw=alm&almBrandId=...
+    const alm = getAlmStorefrontConfig(resolveSearchStorefront(options))
+    if (alm) {
+      params.set('fpw', 'alm')
+      params.set('almBrandId', alm.almBrandId)
+    }
+  }
+  if (options.departmentNodeId) {
+    params.set('rh', `n:${validateDepartmentNodeId(options.departmentNodeId)}`)
+  }
+  return `https://www.${domain}/s?${params.toString()}`
+}
+
+export async function searchProducts(searchTerm: string, options: SearchProductsOptions = {}): Promise<ProductSearchResponse> {
   if (!searchTerm || searchTerm.trim().length === 0) {
     throw new Error('Search term is required and cannot be empty.')
   }
+
+  // Validate department options upfront (even in mock mode)
+  const storefront = resolveSearchStorefront(options)
+  if (options.departmentNodeId) validateDepartmentNodeId(options.departmentNodeId)
 
   let html: string
   if (USE_MOCKS) {
@@ -208,14 +390,14 @@ export async function searchProducts(searchTerm: string): Promise<ProductSearchR
     html = fs.readFileSync(mockPath, 'utf-8')
   } else {
     const domain = getAmazonDomain()
-    const url = `https://www.${domain}/s?k=${encodeURIComponent(searchTerm)}`
+    const url = buildSearchUrl(domain, searchTerm, options)
     console.error(`[INFO][search-products] Searching for products with term "${searchTerm}" from ${url}`)
 
     const { page, close } = await createBrowserAndPage()
 
     try {
-      // Navigate to the search page
-      await page.goto(url, { waitUntil: 'networkidle2', timeout: 30000 })
+      // Navigate to the search page (use domcontentloaded since Amazon keeps background telemetry requests open)
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 })
 
       // Handle login if needed
       await throwIfNotLoggedIn(page)
@@ -247,10 +429,67 @@ export async function searchProducts(searchTerm: string): Promise<ProductSearchR
   }
 
   const $ = cheerio.load(html)
-  return extractSearchResultsPageData($, searchTerm)
+  return extractSearchResultsPageData($, searchTerm, storefront)
 }
 
-function extractSearchResultsPageData($: cheerio.CheerioAPI, searchTerm: string): ProductSearchResult[] {
+function extractNodeIdFromHref(href?: string): string | undefined {
+  if (!href) return undefined
+  let decoded = href
+  try {
+    decoded = decodeURIComponent(href)
+  } catch {
+    // Keep original href if malformed percent-encoding
+  }
+  // Prefer the most specific (last) n:<digits> browse node in rh=...
+  const rhMatches = [...decoded.matchAll(/(?:^|[?&,])(?:rh=[^&]*?)n:(\d+)/g)]
+  if (rhMatches.length > 0) {
+    return rhMatches[rhMatches.length - 1][1]
+  }
+  const nodeMatch = decoded.match(/[?&]node=(\d+)/)
+  return nodeMatch ? nodeMatch[1] : undefined
+}
+
+function extractSearchPageDepartments($: cheerio.CheerioAPI): {
+  activeDepartment?: string
+  availableDepartments: DepartmentRefinement[]
+} {
+  const sidebarActive = $('#departments li span.a-text-bold').first().text().trim()
+  const dropdownSelected = $('#searchDropdownBox option[selected]').first().text().trim()
+  const activeDepartment = sidebarActive || dropdownSelected || undefined
+
+  const availableDepartments: DepartmentRefinement[] = []
+  const seen = new Set<string>()
+
+  $('#departments ul li').each((_index, element) => {
+    if (availableDepartments.length >= 25) return false
+
+    const $li = $(element)
+    const $link = $li.find('a').first()
+    if ($link.length === 0) return
+
+    const name = $link.text().trim().replace(/\s+/g, ' ')
+    if (!name || /^(any department|clear|see more|see less)$/i.test(name)) return
+
+    const key = name.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+
+    const liId = $li.attr('id') || ''
+    const liNodeMatch = liId.match(/^n\/(\d+)$/)
+    const nodeId = (liNodeMatch ? liNodeMatch[1] : undefined) || extractNodeIdFromHref($link.attr('href'))
+
+    availableDepartments.push(nodeId ? { name, nodeId } : { name })
+  })
+
+  return { activeDepartment, availableDepartments }
+}
+
+export function extractSearchResultsPageData(
+  $: cheerio.CheerioAPI,
+  searchTerm: string,
+  storefront: AmazonStorefront = 'default'
+): ProductSearchResponse {
+  const { activeDepartment, availableDepartments } = extractSearchPageDepartments($)
   const searchResults: ProductSearchResult[] = []
 
   // Find the search results using the actual Amazon structure
@@ -258,7 +497,7 @@ function extractSearchResultsPageData($: cheerio.CheerioAPI, searchTerm: string)
 
   if ($productItems.length === 0) {
     console.error('[INFO][search-products] No search results found')
-    return []
+    return { storefront, activeDepartment, availableDepartments, products: [] }
   }
 
   // Limit to first 20 items
@@ -270,7 +509,7 @@ function extractSearchResultsPageData($: cheerio.CheerioAPI, searchTerm: string)
     const $item = $(element)
 
     try {
-      const productData = extractSearchResultSingleProductData($, $item)
+      const productData = extractSearchResultSingleProductData($, $item, storefront)
       if (productData && productData.asin) {
         searchResults.push(productData)
         console.error(`[INFO][search-products] Extracted product ${index + 1}: ${productData.asin} - ${productData.title}`)
@@ -280,11 +519,75 @@ function extractSearchResultsPageData($: cheerio.CheerioAPI, searchTerm: string)
     }
   })
 
-  console.error(`[INFO][search-products] Successfully extracted ${searchResults.length} products for search term "${searchTerm}"`)
-  return searchResults
+  console.error(
+    `[INFO][search-products] Successfully extracted ${searchResults.length} products for search term "${searchTerm}" (storefront: ${storefront}, activeDepartment: ${activeDepartment || 'N/A'}, refinements: ${availableDepartments.length})`
+  )
+  return {
+    storefront,
+    activeDepartment,
+    availableDepartments,
+    products: searchResults,
+  }
 }
 
-function extractSearchResultSingleProductData($: cheerio.CheerioAPI, $item: cheerio.Cheerio<any>): ProductSearchResult | null {
+function extractCardAvailability(
+  $: cheerio.CheerioAPI,
+  $item: cheerio.Cheerio<any>,
+  price?: string
+): { inStock: boolean; availability?: string } {
+  // Strip script/style tags so inline telemetry JSON never triggers false positives
+  const cardText = $item.clone().find('script, style').remove().end().text().replace(/\s+/g, ' ').trim()
+
+  const oosMatch = cardText.match(OUT_OF_STOCK_REGEX)
+  if (oosMatch) {
+    return { inStock: false, availability: oosMatch[0] }
+  }
+
+  const lowStockMatch = cardText.match(LOW_STOCK_REGEX)
+  if (lowStockMatch) {
+    return { inStock: true, availability: lowStockMatch[0] }
+  }
+
+  const hasCardAddToCart =
+    $item.find('button[name="submit.addToCart"], input[name="submit.addToCart"], [data-action*="add-to-cart"]').length > 0 ||
+    $item
+      .find('button, span.a-button-text')
+      .toArray()
+      .some(el => /^add to cart$/i.test($(el).text().trim()))
+
+  if (price || hasCardAddToCart) {
+    return { inStock: true }
+  }
+
+  return { inStock: false, availability: 'No active price or offer' }
+}
+
+function detectCardStorefront($: cheerio.CheerioAPI, $item: cheerio.Cheerio<any>, fallback: AmazonStorefront): AmazonStorefront {
+  let sawDefaultProductLink = false
+  let detectedAlm: AmazonStorefront | null = null
+
+  $item.find('a[href]').each((_i, el) => {
+    const href = $(el).attr('href')
+    const detected = detectStorefrontFromUrl(href)
+    if (detected && detected !== 'default') {
+      detectedAlm = detected
+      return false
+    }
+    if (detected === 'default') {
+      sawDefaultProductLink = true
+    }
+  })
+
+  if (detectedAlm) return detectedAlm
+  if (sawDefaultProductLink) return 'default'
+  return fallback
+}
+
+function extractSearchResultSingleProductData(
+  $: cheerio.CheerioAPI,
+  $item: cheerio.Cheerio<any>,
+  storefront: AmazonStorefront = 'default'
+): ProductSearchResult | null {
   // Extract ASIN
   const asin = $item.attr('data-asin')
   if (!asin) {
@@ -335,17 +638,28 @@ function extractSearchResultSingleProductData($: cheerio.CheerioAPI, $item: chee
   // Extract delivery information
   const deliveryInfo = $item.find('div.udm-primary-delivery-message').text().trim() || undefined
 
-  // Extract product URL
+  // Detect stock/availability status (catches out-of-stock cards that still show a shelf/reference price)
+  const { inStock, availability } = extractCardAvailability($, $item, price)
+
+  // Detect per-card storefront from its actual product link (catches mixed Fresh/Weis/Grocery cards and fallbacks)
+  const itemStorefront = detectCardStorefront($, $item, storefront)
+
+  // Extract product URL (preserving the detected per-card storefront params)
   const domain = getAmazonDomain()
-  const productUrl = `https://www.${domain}/-/en/gp/product/${asin}`
+  const productUrl = ASIN_REGEX.test(asin)
+    ? buildProductUrl(domain, asin, itemStorefront)
+    : `https://www.${domain}/-/en/gp/product/${asin}`
 
   return {
     asin,
+    storefront: itemStorefront,
     title,
     isSponsored,
     brand,
     price,
     pricePerUnit,
+    inStock,
+    availability,
     reviews: Object.keys(reviews).length > 0 ? reviews : undefined,
     imageUrl,
     isPrimeEligible,

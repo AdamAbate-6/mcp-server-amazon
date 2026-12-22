@@ -5,23 +5,23 @@ async function getTestASINs() {
   try {
     // Search for common products that are likely to be available
     const searchTerms = ['usb cable', 'notebook', 'pen'];
-    
+
     for (const term of searchTerms) {
       console.log(`Searching for "${term}" to get test ASINs...`);
-      const results = await searchProducts(term);
-      
+      const { products: results } = await searchProducts(term);
+
       if (results && results.length > 0) {
         // Find a regular product and one that might have subscribe & save
         const regularProduct = results.find(p => p.asin && !p.title.toLowerCase().includes('sponsored'));
         const subscribeProduct = results.find(p => p.asin && (p.title.toLowerCase().includes('pack') || p.title.toLowerCase().includes('count')));
-        
+
         return {
           regular: regularProduct?.asin || results[0].asin,
           subscribe: subscribeProduct?.asin || results[1]?.asin || results[0].asin
         };
       }
     }
-    
+
     throw new Error('Could not find any products to test with');
   } catch (error) {
     console.error('Error getting test ASINs:', error);
@@ -36,7 +36,7 @@ async function getTestASINs() {
 async function testGetProductDetails_regular() {
   console.log('\n\n--------------------------------------')
   console.log('Run testGetProductDetails_regular...')
-  
+
   if (USE_MOCKS) {
     console.log('Using mock data - skipping dynamic ASIN lookup');
     const testAsin = 'B0F2255HFW';
@@ -49,7 +49,7 @@ async function testGetProductDetails_regular() {
       return;
     }
   }
-  
+
   try {
     const asins = await getTestASINs();
     const testAsin = asins.regular;
@@ -76,12 +76,12 @@ async function testGetProductDetails_regular() {
 async function testGetProductDetails_subscribeAndSave() {
   console.log('\n\n--------------------------------------')
   console.log('Run testGetProductDetails_subscribeAndSave...')
-  
+
   if (USE_MOCKS) {
     console.log('Using mock data - skipping dynamic ASIN lookup');
     return;
   }
-  
+
   try {
     const asins = await getTestASINs();
     const testAsin = asins.subscribe;

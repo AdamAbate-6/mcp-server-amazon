@@ -102,10 +102,33 @@ export function loadAmazonCookiesFile() {
       })
     })
 
-    // Set user agent to match real browser
+    // Set user agent and Client Hints metadata so headless Chromium does not send "HeadlessChrome" in Sec-CH-UA
     await page.setUserAgent(
-      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36'
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36',
+      {
+        architecture: 'arm',
+        bitness: '64',
+        brands: [
+          { brand: 'Chromium', version: '138' },
+          { brand: 'Google Chrome', version: '138' },
+          { brand: 'Not)A;Brand', version: '99' },
+        ],
+        fullVersion: '138.0.0.0',
+        fullVersionList: [
+          { brand: 'Chromium', version: '138.0.0.0' },
+          { brand: 'Google Chrome', version: '138.0.0.0' },
+          { brand: 'Not)A;Brand', version: '99.0.0.0' },
+        ],
+        mobile: false,
+        model: '',
+        platform: 'macOS',
+        platformVersion: '15.0.0',
+      }
     )
+
+    await page.setExtraHTTPHeaders({
+      'Accept-Language': 'en-US,en;q=0.9',
+    })
 
     // Set viewport
     await page.setViewport({ width: 1366, height: 768 })
